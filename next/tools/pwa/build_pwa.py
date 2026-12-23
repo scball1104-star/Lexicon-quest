@@ -21,6 +21,12 @@ tools/pwa/packs.json). Every file a pack owns (src/data/<id>/** except live.js, 
 backdrops}/<id>_* and <id>.png, assets/<id>_manifest.json) is left OUT of the precache and out of the modulepreload block; the list
 of them is written to assets/pack_files.json, and sw.js gets a PACK_PATTERN so the service worker caches them at runtime
 (stale-while-revalidate into lq-next-runtime-v1, which activation keeps, so a shell-only release never evicts a pack).
+
+Pack code archives (docs/PWA_PACKS.md "Pack code archives"): every pack's modules (its .js files in pack_files.json) are also
+written, text for text, into one file, assets/packcode/<id>.json, neither precached nor listed. sw.js gets PACK_CODE (code folder
+-> pack id, from the table only, so a content-only change never changes sw.js) and a fetch handler: a pack module no cache holds
+is answered from its pack's archive, fetched once by the worker, instead of one request per module. Edit a pack module and
+rerun this script, or the archive serves the old text to a worker that has never cached the module (--check reports it).
 """
 import argparse
 import gzip
@@ -38,6 +44,7 @@ INDEX = NEXT / 'index.html'
 PACKS_JS = NEXT / 'src' / 'game' / 'packs.js'
 PACKS_MIRROR = pathlib.Path(__file__).resolve().parent / 'packs.json'
 PACK_FILES = NEXT / 'assets' / 'pack_files.json'
+PACK_CODE_DIR = NEXT / 'assets' / 'packcode'
 PACK_ASSET_DIRS = ('tiles', 'sprites', 'ui', 'backdrops')
 # Core files that load on first use, not at install (docs/MEDIA_BUILD.md 1): the painted battle stages and the Episode 3
 # field systems (src/world/ep3/, imported lazily by field.js), and the moving paintings (docs/MEDIA_BUILD.md 5: the clips,
@@ -79,6 +86,72 @@ UPDATE_HANDLER = """self.addEventListener('message', (event) => {
     if (tabs.length === 1) await self.skipWaiting();
     else if (event.source) event.source.postMessage('lq-update-refused');
   })());
+});
+"""
+# Pack code archives (docs/PWA_PACKS.md): a GET for a pack module (a PACK_CODE folder, .js, not a shell file) is claimed here, ahead
+# of the route below. In order: a module text an archive brought this worker life; the runtime cache; the HTTP cache (a module the
+# page fetched before the worker took control); the pack's archive, fetched once per pack and shared by every module of it, which
+# keeps in memory each module the runtime cache lacks. A module answered from memory is stored then (one put per request, as the
+# route below does, never a burst that would queue every other cache lookup behind it) and marked refreshed, so the import() and
+# modulepreload that follow do not each revalidate it. No archive (old build, offline, 404) or a module it lacks: the route below,
+# one request per module, as before. A debug page never uses an archive.
+CODE_HANDLER = """const codeArchives = new Map();   // pack id -> Promise<true | null>; a failure is forgotten after 30 s
+const codeTexts = new Map();      // module URL -> text an archive brought, until the runtime cache holds it
+const JS_TYPE = { 'Content-Type': 'text/javascript' };
+function codePack(rel) {
+  for (const [dir, id] of PACK_CODE) if (rel.startsWith(dir)) return id;
+  return null;
+}
+function codeArchive(id, cache) {
+  if (!codeArchives.has(id)) {
+    codeArchives.set(id, (async () => {
+      try {
+        const res = await fetch(new URL('assets/packcode/' + id + '.json', BASE).href);
+        const a = res.ok ? await res.json() : null;
+        if (!a || !a.files || typeof a.files !== 'object') return null;
+        await Promise.all(Object.entries(a.files).map(async ([rel, text]) => {
+          const key = new URL(rel, BASE).href;
+          if (typeof text === 'string' && !codeTexts.has(key) && !(await cache.match(key))) codeTexts.set(key, text);
+        }));
+        return true;
+      } catch (e) { return null; }
+    })().then((ok) => { if (!ok) setTimeout(() => codeArchives.delete(id), 30000); return ok; }));
+  }
+  return codeArchives.get(id);
+}
+const codeStoring = new Set();
+function fromText(event, cache, key) {
+  const text = codeTexts.get(key);
+  refreshed.set(key, Date.now());
+  if (!codeStoring.has(key)) {
+    codeStoring.add(key);
+    event.waitUntil(cache.put(key, new Response(text, { headers: JS_TYPE })).then(() => codeTexts.delete(key), () => {}).finally(() => codeStoring.delete(key)));
+  }
+  return new Response(text, { headers: JS_TYPE });
+}
+async function fromArchive(event, id, key) {
+  if (await isDebugRequest(event)) return handle(event);
+  const cache = await caches.open(RUNTIME_CACHE);
+  if (codeTexts.has(key)) return fromText(event, cache, key);
+  const hit = await cache.match(key);
+  if (hit) { event.waitUntil(refresh(cache, key, event.request.url)); return hit; }   // as the route below would, in one lookup
+  try {
+    const res = await fetch(new Request(key, { cache: 'only-if-cached', mode: 'same-origin' }));
+    if (res.ok && res.status === 200) { event.waitUntil(cache.put(key, res.clone())); return res; }
+  } catch (e) { /* not in the HTTP cache */ }
+  if ((await codeArchive(id, cache)) && codeTexts.has(key)) return fromText(event, cache, key);
+  return handle(event);
+}
+self.addEventListener('fetch', (event) => {
+  const req = event.request;
+  if (req.method !== 'GET' || req.mode === 'navigate') return;
+  const url = new URL(req.url);
+  const key = url.origin + url.pathname;
+  if (url.origin !== self.location.origin || !url.pathname.startsWith(BASE.pathname) || !key.endsWith('.js') || SHELL_URLS.has(key)) return;
+  const id = codePack(url.pathname.slice(BASE.pathname.length));
+  if (!id) return;
+  event.stopImmediatePropagation();               // the route below must not answer it as well
+  event.respondWith(fromArchive(event, id, key));
 });
 """
 HTML_BEGIN = '<!-- modulepreload:begin'
@@ -168,6 +241,29 @@ def pack_pattern(packs):
     return '^(' + '|'.join(alts) + ')'
 
 
+def code_dirs(packs):
+    """[[folder under next/, pack id]]: where each pack's modules live (src/data/<id>/ and src/data/maps/<prefix>), longest first."""
+    out = []
+    for pid, d in packs.items():
+        out += [[f'src/data/{pid}/', pid], [f'src/data/maps/{d["prefix"]}', pid]]
+    return sorted(out, key=lambda x: (-len(x[0]), x[0]))
+
+
+def render_pack_code(packs, lists=None):
+    """{pack id: archive text}: every .js file of the pack (from the pack file lists), text for text, sorted by path."""
+    lists = lists or pack_file_lists(packs)
+    out = {}
+    for pid in packs:
+        files = {rel: (NEXT / rel).read_bytes().decode('utf-8') for rel in lists.get(pid, []) if rel.endswith('.js')}
+        if not files:
+            continue
+        digest = hashlib.sha1(json.dumps(files, sort_keys=True).encode('utf-8')).hexdigest()[:12]
+        out[pid] = json.dumps({'$comment': 'Generated by tools/pwa/build_pwa.py: the text of every module of this pack, which the '
+                                           'service worker serves when it has none cached (docs/PWA_PACKS.md). Do not edit.',
+                               'id': pid, 'hash': digest, 'files': files}, indent=1, ensure_ascii=False) + '\n'
+    return out
+
+
 def render_pack_files(packs):
     return json.dumps({'$comment': 'Generated by tools/pwa/build_pwa.py. Every file each expansion pack owns; none is precached. Do not edit.',
                        **pack_file_lists(packs)}, indent=1) + '\n'
@@ -242,11 +338,12 @@ def module_graph(entry='src/main.js', packs=None):
     return order
 
 
-def render_sw(text, files, version, pattern=None):
+def render_sw(text, files, version, pattern=None, code=None):
     a, b = text.index(SW_BEGIN), text.index(SW_END)
     lines = [SW_BEGIN, f"const SHELL_VERSION = '{version}';", 'const PRECACHE = [']
     lines += [f"  '{p}'," for p in files]
-    lines += ['];', 'const PACK_PATTERN = ' + json.dumps(pattern or '^$') + ';', '', UPDATE_HANDLER]
+    lines += ['];', 'const PACK_PATTERN = ' + json.dumps(pattern or '^$') + ';']
+    lines += ['const PACK_CODE = ' + json.dumps(code or []) + ';', '', CODE_HANDLER + UPDATE_HANDLER]
     return text[:a] + '\n'.join(lines) + text[b:]
 
 
@@ -287,9 +384,11 @@ def main():
     version = shell_version(files)
     mods = module_graph(packs=packs)
     sw_old, html_old = SW.read_text(encoding='utf-8'), INDEX.read_text(encoding='utf-8')
-    sw_new, html_new = render_sw(sw_old, files, version, pack_pattern(packs)), render_index(html_old, mods)
+    sw_new, html_new = render_sw(sw_old, files, version, pack_pattern(packs), code_dirs(packs)), render_index(html_old, mods)
     pf_old = PACK_FILES.read_text(encoding='utf-8') if PACK_FILES.is_file() else ''
     pf_new = render_pack_files(packs)
+    pc_new = {f'assets/packcode/{pid}.json': text for pid, text in render_pack_code(packs).items()}
+    pc_old = {p.relative_to(NEXT).as_posix(): p.read_text(encoding='utf-8') for p in sorted(PACK_CODE_DIR.glob('*.json'))} if PACK_CODE_DIR.is_dir() else {}
     if args.out:
         pathlib.Path(args.out).write_text(sw_new, encoding='utf-8', newline='\n')
         print(f'version {version}: wrote {args.out}')
@@ -306,19 +405,31 @@ def main():
             raw = sum((NEXT / r).stat().st_size for r in lst)
             gz = sum(len(gzip.compress((NEXT / r).read_bytes(), 6)) if r.endswith(('.js', '.json')) else (NEXT / r).stat().st_size for r in lst)
             print(f'pack {pid:<11}{len(lst):>6}{raw / 1024:>10.0f}{gz / 1024:>10.0f}   (not precached)')
+        for rel, text in pc_new.items():
+            data = text.encode('utf-8')
+            print(f'{rel:<27}{len(json.loads(text)["files"]):>4}{len(data) / 1024:>10.0f}{len(gzip.compress(data, 6)) / 1024:>10.0f}   (archive: read by the worker only)')
         return 0
     stale = [n for n, a, b in (('sw.js', sw_old, sw_new), ('index.html', html_old, html_new), ('assets/pack_files.json', pf_old, pf_new)) if a != b]
+    stale += sorted(r for r in set(pc_old) | set(pc_new) if pc_old.get(r) != pc_new.get(r))
     if args.check:
         if stale:
             m = re.search(r"SHELL_VERSION = '([^']*)'", sw_old)
             print(f'STALE: {", ".join(stale)} (sw.js has version {m.group(1) if m else "?"}, files hash to {version}). '
                   f'Run: python next/tools/pwa/build_pwa.py')
             return 1
-        print(f'PWA files are current (version {version}, {len(files)} precache entries, {len(mods)} preloaded modules)')
+        print(f'PWA files are current (version {version}, {len(files)} precache entries, {len(mods)} preloaded modules, '
+              f'{len(pc_new)} pack code archives)')
         return 0
     if 'sw.js' in stale: SW.write_text(sw_new, encoding='utf-8', newline='\n')
     if 'index.html' in stale: INDEX.write_text(html_new, encoding='utf-8', newline='\n')
     if 'assets/pack_files.json' in stale: PACK_FILES.write_text(pf_new, encoding='utf-8', newline='\n')
+    for rel in stale:
+        if rel.startswith('assets/packcode/'):
+            if rel in pc_new:
+                PACK_CODE_DIR.mkdir(exist_ok=True)
+                (NEXT / rel).write_text(pc_new[rel], encoding='utf-8', newline='\n')
+            else:
+                (NEXT / rel).unlink()        # an archive of a pack the table no longer has (a generated file, never a folder)
     print(f'version {version}: {len(files)} precache entries, {len(mods)} modules preloaded; wrote {", ".join(stale) or "nothing (already current)"}')
     return 0
 

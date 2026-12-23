@@ -373,7 +373,66 @@ const PRECACHE = [
   'assets/audio/jingles/victory_fanfare.mp3',
 ];
 const PACK_PATTERN = "^(src/data/x1/|src/data/maps/x1_|assets/(tiles|sprites|ui|backdrops)/x1(_|\\.)|assets/x1_manifest\\.json|src/data/x2/|src/data/maps/x2_|assets/(tiles|sprites|ui|backdrops)/x2(_|\\.)|assets/x2_manifest\\.json|src/data/cave/|src/data/maps/cave_|assets/(tiles|sprites|ui|backdrops)/cave(_|\\.)|assets/cave_manifest\\.json|src/data/ep3/|src/data/maps/ep3/|assets/(tiles|sprites|ui|backdrops)/ep3(_|\\.)|assets/ep3_manifest\\.json|src/data/ep4/|src/data/maps/ep4_|assets/(tiles|sprites|ui|backdrops)/ep4(_|\\.)|assets/ep4_manifest\\.json|src/data/ep5/|src/data/maps/ep5_|assets/(tiles|sprites|ui|backdrops)/ep5(_|\\.)|assets/ep5_manifest\\.json|src/data/ep6/|src/data/maps/ep6_|assets/(tiles|sprites|ui|backdrops)/ep6(_|\\.)|assets/ep6_manifest\\.json|src/data/ep7/|src/data/maps/ep7_|assets/(tiles|sprites|ui|backdrops)/ep7(_|\\.)|assets/ep7_manifest\\.json|src/data/ep8/|src/data/maps/ep8_|assets/(tiles|sprites|ui|backdrops)/ep8(_|\\.)|assets/ep8_manifest\\.json|src/data/tier/|src/data/maps/tier_|assets/(tiles|sprites|ui|backdrops)/tier(_|\\.)|assets/tier_manifest\\.json|src/data/worldmap/|src/data/maps/worldmap_|assets/(tiles|sprites|ui|backdrops)/worldmap(_|\\.)|assets/worldmap_manifest\\.json|assets/pack_files\\.json|assets/backdrops/paint_|src/world/ep3/|assets/clips/|src/ui/clips/|src/ui/firstuse/|assets/audio/sfx/ep4_|assets/audio/ambience/ep4_|assets/audio/sfx/ep5_|assets/audio/ambience/ep5_|assets/audio/sfx/ep6_|assets/audio/ambience/ep6_|assets/audio/sfx/ep7_|assets/audio/ambience/ep7_|assets/audio/sfx/ep8_|assets/audio/ambience/ep8_)";
+const PACK_CODE = [["src/data/maps/worldmap_", "worldmap"], ["src/data/maps/cave_", "cave"], ["src/data/maps/tier_", "tier"], ["src/data/maps/ep3/", "ep3"], ["src/data/maps/ep4_", "ep4"], ["src/data/maps/ep5_", "ep5"], ["src/data/maps/ep6_", "ep6"], ["src/data/maps/ep7_", "ep7"], ["src/data/maps/ep8_", "ep8"], ["src/data/worldmap/", "worldmap"], ["src/data/maps/x1_", "x1"], ["src/data/maps/x2_", "x2"], ["src/data/cave/", "cave"], ["src/data/tier/", "tier"], ["src/data/ep3/", "ep3"], ["src/data/ep4/", "ep4"], ["src/data/ep5/", "ep5"], ["src/data/ep6/", "ep6"], ["src/data/ep7/", "ep7"], ["src/data/ep8/", "ep8"], ["src/data/x1/", "x1"], ["src/data/x2/", "x2"]];
 
+const codeArchives = new Map();   // pack id -> Promise<true | null>; a failure is forgotten after 30 s
+const codeTexts = new Map();      // module URL -> text an archive brought, until the runtime cache holds it
+const JS_TYPE = { 'Content-Type': 'text/javascript' };
+function codePack(rel) {
+  for (const [dir, id] of PACK_CODE) if (rel.startsWith(dir)) return id;
+  return null;
+}
+function codeArchive(id, cache) {
+  if (!codeArchives.has(id)) {
+    codeArchives.set(id, (async () => {
+      try {
+        const res = await fetch(new URL('assets/packcode/' + id + '.json', BASE).href);
+        const a = res.ok ? await res.json() : null;
+        if (!a || !a.files || typeof a.files !== 'object') return null;
+        await Promise.all(Object.entries(a.files).map(async ([rel, text]) => {
+          const key = new URL(rel, BASE).href;
+          if (typeof text === 'string' && !codeTexts.has(key) && !(await cache.match(key))) codeTexts.set(key, text);
+        }));
+        return true;
+      } catch (e) { return null; }
+    })().then((ok) => { if (!ok) setTimeout(() => codeArchives.delete(id), 30000); return ok; }));
+  }
+  return codeArchives.get(id);
+}
+const codeStoring = new Set();
+function fromText(event, cache, key) {
+  const text = codeTexts.get(key);
+  refreshed.set(key, Date.now());
+  if (!codeStoring.has(key)) {
+    codeStoring.add(key);
+    event.waitUntil(cache.put(key, new Response(text, { headers: JS_TYPE })).then(() => codeTexts.delete(key), () => {}).finally(() => codeStoring.delete(key)));
+  }
+  return new Response(text, { headers: JS_TYPE });
+}
+async function fromArchive(event, id, key) {
+  if (await isDebugRequest(event)) return handle(event);
+  const cache = await caches.open(RUNTIME_CACHE);
+  if (codeTexts.has(key)) return fromText(event, cache, key);
+  const hit = await cache.match(key);
+  if (hit) { event.waitUntil(refresh(cache, key, event.request.url)); return hit; }   // as the route below would, in one lookup
+  try {
+    const res = await fetch(new Request(key, { cache: 'only-if-cached', mode: 'same-origin' }));
+    if (res.ok && res.status === 200) { event.waitUntil(cache.put(key, res.clone())); return res; }
+  } catch (e) { /* not in the HTTP cache */ }
+  if ((await codeArchive(id, cache)) && codeTexts.has(key)) return fromText(event, cache, key);
+  return handle(event);
+}
+self.addEventListener('fetch', (event) => {
+  const req = event.request;
+  if (req.method !== 'GET' || req.mode === 'navigate') return;
+  const url = new URL(req.url);
+  const key = url.origin + url.pathname;
+  if (url.origin !== self.location.origin || !url.pathname.startsWith(BASE.pathname) || !key.endsWith('.js') || SHELL_URLS.has(key)) return;
+  const id = codePack(url.pathname.slice(BASE.pathname.length));
+  if (!id) return;
+  event.stopImmediatePropagation();               // the route below must not answer it as well
+  event.respondWith(fromArchive(event, id, key));
+});
 self.addEventListener('message', (event) => {
   if (event.data !== 'lq-apply-update') return;
   event.waitUntil((async () => {

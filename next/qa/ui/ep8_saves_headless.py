@@ -131,6 +131,9 @@ TIME_JS = """(async (a) => {
   const P = await import('/next/src/game/packs.js');
   for (const id of a.force) P.forcePack(id);
   LQ_ENGINE.game = S.deserialize(a.data);
+  const sw0 = !!(navigator.serviceWorker && navigator.serviceWorker.controller);
+  let swAt = null;
+  if (!sw0 && navigator.serviceWorker) navigator.serviceWorker.addEventListener('controllerchange', () => { swAt = Math.round(performance.now() - t0); }, { once: true });
   const t0 = performance.now();
   LQ_ENGINE.reset('field', { map: 'ep7_ph_watch', mark: 'watch_cot', dir: 'down' });
   const ready = {};
@@ -155,14 +158,14 @@ TIME_JS = """(async (a) => {
   for (const id of a.packs) trace[id + '_code'] = span(new RegExp('/src/data/' + id + '/|/src/data/maps/' + id + '_'));
   for (const id of a.packs) trace[id + '_art'] = span(new RegExp('/assets/(?!audio/)[^?]*' + id + '_'));
   trace.all = span(/./);
-  return { ms, ready, trace, sw: !!(navigator.serviceWorker && navigator.serviceWorker.controller) };
+  return { ms, ready, trace, sw: !!(navigator.serviceWorker && navigator.serviceWorker.controller), sw0, swAt };
 })(%s)"""
 
 
 def time_watch(page, data, chain):
     force = ['ep8'] if chain == 'ep8' else []
     r = page.evaluate(TIME_JS % json.dumps({'data': data, 'packs': list(CHAINS[chain]), 'force': force}))
-    print(f"    ready at (ms from the reset): {r['ready']}; service worker in control: {r['sw']}", flush=True)
+    print(f"    ready at (ms from the reset): {r['ready']}; service worker in control: {r['sw']} (at the reset: {r['sw0']}, took control at {r['swAt']} ms)", flush=True)
     return r
 
 
