@@ -20,6 +20,7 @@ import traceback
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent))
 import battle  # noqa: E402
 import boss  # noqa: E402
+import doors  # noqa: E402
 import ep4field  # noqa: E402
 import ep5battle  # noqa: E402
 import ep6battle  # noqa: E402
@@ -30,16 +31,25 @@ import ep8battle  # noqa: E402
 import ep8field  # noqa: E402
 import hunt  # noqa: E402
 import menus  # noqa: E402
+import options  # noqa: E402
+import resume  # noqa: E402
+import shopping  # noqa: E402
+import stacks  # noqa: E402
+import tier  # noqa: E402
 import title  # noqa: E402
+import vows  # noqa: E402
 import worldmap  # noqa: E402
 from driver import DEVICES, OUT, Play, Stuck  # noqa: E402
 
 MODULES = [('battle', battle), ('menus', menus), ('ep4field', ep4field), ('ep5battle', ep5battle), ('ep6battle', ep6battle), ('ep6field', ep6field),
            ('ep7battle', ep7battle), ('ep7field', ep7field), ('ep8battle', ep8battle), ('ep8field', ep8field),
-           ('title', title), ('boss', boss), ('hunt', hunt), ('worldmap', worldmap)]
+           ('title', title), ('boss', boss), ('hunt', hunt), ('worldmap', worldmap), ('stacks', stacks), ('tier', tier), ('resume', resume),
+           ('options', options), ('vows', vows), ('shopping', shopping), ('doors', doors)]
 # The default run skips what a device repeats from another: the same code path, only slower by finger.
-PHONE_SKIP = {'row notice', 'row refused', 'quick start url', 'row sweep', 'config', 'tech magic status', 'every row', 'turn the sky pinned'}
-PORTRAIT = {'root and turns', 'rows by finger', 'items', 'equip', 'journal', 'save and load', 'rotate card', 'tap rows', 'shop', 'travel valewyn and back'}
+PHONE_SKIP = {'row notice', 'row refused', 'quick start url', 'row sweep', 'config', 'tech magic status', 'every row', 'turn the sky pinned',
+              'stacks resume', 'resume ep3', 'resume ep5', 'resume ep6', 'resume ep7', 'reduce motion', 'text speed'}
+PORTRAIT = {'root and turns', 'rows by finger', 'items', 'equip', 'journal', 'save and load', 'rotate card', 'tap rows', 'shop', 'travel valewyn and back',
+            'fine print', 'touch back on', 'shop potions round trip'}
 ORDER = ['desktop', 'phone', 'portrait']
 
 
@@ -96,7 +106,7 @@ def main():
     ap.add_argument('--device', default='')
     ap.add_argument('--only', default='')
     ap.add_argument('--full', action='store_true')
-    ap.add_argument('--timeout', type=int, default=1500, help='overall ceiling in seconds')
+    ap.add_argument('--timeout', type=int, default=3600, help='overall ceiling in seconds')
     args = ap.parse_args()
 
     def fire():

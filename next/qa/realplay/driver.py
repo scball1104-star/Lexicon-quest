@@ -28,11 +28,36 @@ DEVICES = {
 KEY_FOR = {'up': 'ArrowUp', 'down': 'ArrowDown', 'left': 'ArrowLeft', 'right': 'ArrowRight', 'confirm': 'KeyZ', 'cancel': 'KeyX',
            'menu': 'KeyC', 'run': 'ShiftLeft', 'pageL': 'KeyQ', 'pageR': 'KeyE', 'start': 'Enter'}
 DIRS = ('up', 'down', 'left', 'right')
+PRESS_SPEED = 0.5   # game speed while a press is held (Play._press_window)
+RELEASED = ("(() => { const s = LQ_ENGINE.input.state; return ['up', 'down', 'left', 'right', 'confirm', 'cancel', 'menu']"
+            ".every((a) => !s.src[a] || s.src[a].size === 0); })()")
+FREEZE_WATCH = """([cond, speed]) => {
+  if (window.__fz) window.__fz.stop = true;
+  const w = window.__fz = { done: false, stop: false };
+  const test = new Function('return (' + cond + ');');
+  LQ_DEBUG.setSpeed(speed);
+  const tick = () => {
+    if (w.stop) return;
+    if (!w.done && test()) { w.done = true; LQ_DEBUG.setSpeed(0); return; }
+    requestAnimationFrame(tick);
+  };
+  tick();
+}"""
 GUARD_JS = """() => {
   if (window.__rpGuard) return;
   const g = window.__rpGuard = { calls: [] };
   const wrap = (o, k, name) => { const f = o[k]; if (typeof f !== 'function') return; o[k] = function (...a) { g.calls.push(name); return f.apply(this, a); }; };
   for (const k of ['press', 'battleAct', 'battleUntil']) wrap(LQ_DEBUG, k, 'LQ_DEBUG.' + k);
+  // a look at every logic step, read only: the last frame a battle menu stood closed (battle.MENU_GONE). On a loaded PC a poll
+  // from here can miss a short close between one member's confirm and the next member's menu.
+  const rp = window.__rp = { pressAt: 0, menuClosedAt: -1 };
+  const step = LQ_ENGINE.step;
+  LQ_ENGINE.step = function (...a) {
+    const r = step.apply(this, a);
+    const s = this.scene;
+    if (s && s.name === 'battle' && s.menu && s.menu.state === 'closed') rp.menuClosedAt = this.frame;
+    return r;
+  };
 }"""
 LITE_JS = """() => {
   const E = LQ_ENGINE, s = E.scene, name = s ? s.name : null;
@@ -146,12 +171,57 @@ class Play:
         return self.js('window.__rpGuard ? window.__rpGuard.calls.slice() : []')
 
     # ------------------------------------------------------------------ acting: the only ways in
+    def _press_window(self, down, up, hold_frames):
+        """down(), `hold_frames` logic frames, up(): with game time slowed to PRESS_SPEED for the hold. On a loaded PC the key-up
+        (or touch end) can land 150 ms after it is sent; at full speed that is past the 18-frame menu auto-repeat and one press
+        walks two rows. Slowed, the same lag is a few logic frames. The frame count the game sees is unchanged."""
+        start = self.page.evaluate('(s) => { LQ_DEBUG.setSpeed(s); if (window.__rp) window.__rp.pressAt = LQ_ENGINE.frame; return LQ_ENGINE.frame; }', PRESS_SPEED)
+        try:
+            down()
+            self.page.wait_for_function(f'LQ_ENGINE.frame >= {start + int(hold_frames)}', timeout=20000, polling=8)
+            up()
+            # stay slow until the game has seen the key-up (or the finger lift): that lag is what this window absorbs
+            try:
+                self.page.wait_for_function(RELEASED, timeout=3000, polling=8)
+            except Exception:  # noqa: BLE001  (something else held on purpose: the speed comes back anyway)
+                pass
+        finally:
+            self.page.evaluate('(s) => LQ_DEBUG.setSpeed(s)', self.speed)
+
+    def hold_until(self, action, cond, timeout=20):
+        """Hold a direction with this device's own control until `cond` (a JS expression) is true, then let go. The page watches
+        `cond` every frame and stops game time the frame it comes true, so the release lands on that frame however late it
+        arrives (on a loaded PC a key-up or a look from here can come a step late: the leader walked on past the cell)."""
+        self.page.evaluate(FREEZE_WATCH, [cond, PRESS_SPEED])
+        if self.touch:
+            box = self.control_box('dpad')
+            off = box['width'] * 0.33
+            x = box['x'] + box['width'] / 2 + {'left': -off, 'right': off}.get(action, 0)
+            y = box['y'] + box['height'] / 2 + {'up': -off, 'down': off}.get(action, 0)
+            down, up = (lambda: self._touch('touchStart', x, y)), (lambda: self._touch('touchEnd', x, y))
+        else:
+            code = KEY_FOR[action]
+            down, up = (lambda: self.page.keyboard.down(code)), (lambda: self.page.keyboard.up(code))
+        ok = True
+        try:
+            down()
+            try:
+                self.page.wait_for_function('window.__fz && window.__fz.done', timeout=int(timeout * 1000), polling=8)
+            except Exception:  # noqa: BLE001
+                ok = False
+        finally:
+            up()
+            try:
+                self.page.wait_for_function(RELEASED, timeout=3000, polling=8)
+            except Exception:  # noqa: BLE001
+                pass
+            self.page.evaluate('(s) => { if (window.__fz) window.__fz.stop = true; LQ_DEBUG.setSpeed(s); }', self.speed)
+        return ok
+
     def key(self, action, hold_frames=2):
         """A real key press: down, a couple of frames, up."""
         code = KEY_FOR.get(action, action)
-        self.page.keyboard.down(code)
-        self.frames(hold_frames)
-        self.page.keyboard.up(code)
+        self._press_window(lambda: self.page.keyboard.down(code), lambda: self.page.keyboard.up(code), hold_frames)
         self.frames(2)
 
     def _cdp(self):
@@ -176,9 +246,7 @@ class Play:
             off = box['width'] * 0.33
             x += {'left': -off, 'right': off}.get(d, 0)
             y += {'up': -off, 'down': off}.get(d, 0)
-        self._touch('touchStart', x, y)
-        self.frames(hold_frames)
-        self._touch('touchEnd', x, y)
+        self._press_window(lambda: self._touch('touchStart', x, y), lambda: self._touch('touchEnd', x, y), hold_frames)
         self.frames(2)
 
     def act(self, action, hold_frames=None):
@@ -196,9 +264,7 @@ class Play:
         """Hold a direction (a walk, a menu's auto-repeat) for `frames` logic frames."""
         if not self.touch:
             code = KEY_FOR[action]
-            self.page.keyboard.down(code)
-            self.frames(frames)
-            self.page.keyboard.up(code)
+            self._press_window(lambda: self.page.keyboard.down(code), lambda: self.page.keyboard.up(code), frames)
         else:
             self.press_control('dpad', action, frames)
         self.frames(1)

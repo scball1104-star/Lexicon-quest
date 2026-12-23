@@ -1,4 +1,5 @@
 """The Episode 4 field by real input: walking, talking, a chest, stairs, a tide wheel low / mid / high, a pontoon, a forged seal."""
+from driver import Stuck
 from menus import free, settle
 
 PLACE = """async ([map, x, y, dir, flags]) => {
@@ -39,18 +40,8 @@ def step(p, d):
     a = leader(p)
     want = (a['x'] + DIRV[d][0], a['y'] + DIRV[d][1])
     cond = f"(() => {{ const s = LQ_ENGINE.scene, L = s && s.leader; return !L || s.name !== 'field' || (L.tx === {want[0]} && L.ty === {want[1]}); }})()"
-    if p.touch:
-        box = p.control_box('dpad')
-        x = box['x'] + box['width'] / 2 + DIRV[d][0] * box['width'] * 0.33
-        y = box['y'] + box['height'] / 2 + DIRV[d][1] * box['width'] * 0.33
-        p._touch('touchStart', x, y)
-        p.page.wait_for_function(cond, timeout=5000, polling=8)
-        p._touch('touchEnd', x, y)
-    else:
-        from driver import KEY_FOR
-        p.page.keyboard.down(KEY_FOR[d])
-        p.page.wait_for_function(cond, timeout=5000, polling=8)
-        p.page.keyboard.up(KEY_FOR[d])
+    if not p.hold_until(d, cond, timeout=15):
+        raise Stuck(f'a step {d} to {want} never started: {leader(p)}')
     p.until("(() => { const s = LQ_ENGINE.scene; return !s.leader || s.name !== 'field' || !s.leader.moving; })()", 'the step ends', 5)
     p.frames(2)
 
