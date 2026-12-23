@@ -398,10 +398,10 @@ from 6,143 to 7,119 bytes gzipped. Node tests for written, used and fallback, an
 module reached the server, each chain archive fetched once; archives 404: modules fetched one by one; an archive lacking one
 module: only that module fetched) all passed; `offline_reload.py` and `--first-visit` passed with it.
 
-**Why it cannot reach the cold entry (Fact, measured).** On the cold entry of a fresh profile no worker controls the page at the
+**Why it cannot reach the cold entry (Fact, measured with the timing traces of `qa/ui/ep8_saves_headless.py`, which now print when the worker took control).** On the cold entry of a fresh profile no worker controls the page at the
 reset (`main.js` registers it 2.5 s after boot; it takes control once its precache is installed, 3 to 9 s into the entry on this
 PC). Every pack's code is requested by the page in the first 0.3 s, before that, so an archive the worker serves cannot replace
-those downloads; the page cannot turn archive text into modules without a worker (blob URLs break relative imports and module
+those downloads; the page cannot turn archive text into modules without a worker (Inference, not tested: blob URLs would break relative imports and module
 identity). The archive only reaches a page a worker already controls: the returning player whose packs were never fetched.
 
 **Request counts (Fact).** Server hits for pack modules per run (cold, warm and returning entry together), HEAD to the archive
@@ -426,14 +426,19 @@ Median (range) in s; "paired" is the median of branch minus base within a run, a
 The run stopped at four pairs (the browser driver was closed under the load, and the PC was then reserved for the coordinator's
 gate). Two earlier versions measured in the same way disagree with it and with each other: the first (the whole archive stored at
 once, 8 pairs) was faster in 4 to 5 of 8 runs on most rows and slower on the Pages-like warm entry; the second (7 pairs, at
-the heaviest load, HEAD up to 80 s) was faster in 30 of 39 pairs. No version was faster consistently. Not proven either way:
+the heaviest load, HEAD up to 80 s) was faster in 30 of the 39 pairs it recorded. No version was faster across the rows. Not proven either way:
 whether the archive helps the returning entry on a quiet PC (the check that settles it: `python next/qa/pwa/pack_timing.py
---runs 8` from the archive build on an idle PC; that script and the archive build are on branch `scott/pack-archives-exp`, not merged; rerun `build_pwa.py` there to write the archives).
+--runs 8` from the archive build on an idle PC; see below).
+
+**Where the archive build is.** Branch `scott/pack-archives-exp`, commit 546becf, not for merge. It holds the `build_pwa.py`
+archive build, the generated `sw.js`, `qa/pwa/pack_timing.py` and the archive tests; the archives themselves are not committed
+(run `build_pwa.py` there to write them).
 
 **Which number players see.**
 - Live GitHub Pages answers `Cache-Control: max-age=600` with an ETag and Last-Modified, and negotiates HTTP/2 (Fact, checked
-  2026-12-23: response headers of `src/data/ep8/index.js`, ALPN `h2`). So a module the page fetches is read from the HTTP cache by
-  its `import()` (the Pages-like server's behaviour), and its requests share one multiplexed connection, not six.
+  2026-12-23: response headers of `src/data/ep8/index.js`, ALPN `h2`).
+- So a module the page fetches is read from the HTTP cache by its `import()` (the Pages-like server's behaviour), and its
+  requests share one multiplexed connection, not six (Inference, from the headers above; not measured on Pages).
 - The standard server's double download (`no-cache` and no validator on gzipped text) does not happen to players (Inference,
   from the headers above). Its 8.42 s is a test-server number; Load8's Pages-like 6.17 s is the closer one.
 - HTTP/2 should make the request count matter less than on either local HTTP/1.1 server, so players are likely at or under the
