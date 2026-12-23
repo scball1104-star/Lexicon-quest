@@ -428,7 +428,7 @@ gate). Two earlier versions measured in the same way disagree with it and with e
 once, 8 pairs) was faster in 4 to 5 of 8 runs on most rows and slower on the Pages-like warm entry; the second (7 pairs, at
 the heaviest load, HEAD up to 80 s) was faster in 30 of 39 pairs. No version was faster consistently. Not proven either way:
 whether the archive helps the returning entry on a quiet PC (the check that settles it: `python next/qa/pwa/pack_timing.py
---runs 8` from the archive build on an idle PC; that script and the archive build were not committed; they are kept as a patch outside the repo).
+--runs 8` from the archive build on an idle PC; that script and the archive build are on branch `scott/pack-archives-exp`, not merged; rerun `build_pwa.py` there to write the archives).
 
 **Which number players see.**
 - Live GitHub Pages answers `Cache-Control: max-age=600` with an ETag and Last-Modified, and negotiates HTTP/2 (Fact, checked
