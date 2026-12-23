@@ -21,7 +21,7 @@
 'use strict';
 
 // build_pwa:begin
-const SHELL_VERSION = '1e3b268f431f';
+const SHELL_VERSION = '7c3295b37953';
 const PRECACHE = [
   'index.html',
   'manifest.webmanifest',

@@ -821,8 +821,10 @@ export class FieldScene {
       const dir = input.heldDir();
       const back = dir && dir === this.warpHeld && EV.entitiesAt(this, L.tx + DIRS[dir][0], L.ty + DIRS[dir][1])
         .some((t) => t.present && t.type === 'door' && t.ev.to && t.ev.kind !== 'fog');
+      if (back) L.dir = dir;   // face the door it will not take
       // leaning on the pad against a wall, a person or a chest must not eat the buttons: only a step that starts does
       if (dir && !this.menuAsked && !back && this.tryLeaderStep(dir, dur)) {
+        this.warpHeld = null;   // only the door right behind the landing is refused: one step on, doors work again
         if (!leaderArrived) for (const a of this.actors) if (a.kind === 'party') a.update();
       } else if (this.menuAsked) { if (!this.inputLocked) { this.menuAsked = false; this.openMenu(); } }
       else if (input.pressed('confirm')) this.interact();

@@ -40,6 +40,9 @@ const MOD = {
     { id: 'up_stair', type: 'door', kind: 'stairs', x: 2, y: 1, to: ['door_hold_test', 7, 5, 'down'] },
     { id: 'down_stair', type: 'door', kind: 'stairs', x: 7, y: 4, to: ['door_hold_test', 2, 2, 'down'] },
     { id: 'fog_door', type: 'door', kind: 'fog', x: 9, y: 1, to: ['door_hold_test', 9, 3, 'up'] },
+    // a long corridor: the stair at (1, 1) lands at (5, 6) facing up, four free cells below the door at (5, 1)
+    { id: 'corridor_stair', type: 'door', kind: 'stairs', x: 1, y: 1, to: ['door_hold_test', 5, 6, 'up'] },
+    { id: 'far_door', type: 'door', kind: 'stairs', x: 5, y: 1, to: ['door_hold_test', 10, 6, 'right'] },
   ],
   start: { x: 2, y: 4, dir: 'up' },
 };
@@ -118,6 +121,7 @@ test('a held Up takes the stairs once and stops below the stair back: no bounce 
   await hold(f, 'up', 240);
   assert.deepEqual(f.warps, [[7, 5]], 'one trip up, none back down');
   assert.deepEqual(at(f), [7, 5], 'the party waits where it landed');
+  assert.equal(f.leader.dir, 'up', 'and faces the stair it did not take');
 });
 
 test('let go and press Up again: the stair back is taken on purpose', async () => {
@@ -145,4 +149,11 @@ test('fog doors loop on purpose: a held Up walks back into the fog', async () =>
   f.rebuildParty(9, 5, 'up');
   await hold(f, 'up', 200);
   assert.ok(f.warps.length >= 2, `the fog took the party more than once: ${JSON.stringify(f.warps)}`);
+});
+
+test('only the door right behind the landing is refused: a held direction walks a corridor into the next door', async () => {
+  const f = makeField();
+  f.rebuildParty(1, 6, 'up');
+  await hold(f, 'up', 300);
+  assert.deepEqual(f.warps.slice(0, 2), [[5, 6], [10, 6]], `the held Up took the far door after four steps: ${JSON.stringify(f.warps)}`);
 });
