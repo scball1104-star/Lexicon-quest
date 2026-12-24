@@ -11,6 +11,7 @@ fails the run (exit code 1). A JSON report with timings goes to next/qa/out/shot
   python next/qa/shots.py --device phone       (comma list; 'all' = every device in shots.json)
   python next/qa/shots.py --list
   python next/qa/shots.py --fps                keep the FPS overlay in the screenshots
+  python next/qa/shots.py --timeout 1400      overall ceiling in seconds (default: 10 s a shot on each device, at least 900)
 
 Step vocabulary (shots.json):
   {"call": "push", "args": ["_devField"]}   LQ_DEBUG.<name>(...args) or LQ_DEBUG.call(name, ...args)
@@ -282,7 +283,7 @@ def main():
     ap.add_argument('--device', default=None, help="device names (comma list) or 'all'")
     ap.add_argument('--list', action='store_true')
     ap.add_argument('--fps', action='store_true', help='keep the FPS overlay visible')
-    ap.add_argument('--timeout', type=int, default=900, help='overall timeout in seconds')
+    ap.add_argument('--timeout', type=int, default=None, help='overall timeout in seconds (default: 10 s a shot on each device, at least 900)')
     args = ap.parse_args()
 
     spec = json.loads(SPEC.read_text(encoding='utf-8'))
@@ -305,8 +306,14 @@ def main():
             return 2
     ignore = spec.get('ignoreConsole', [])
 
+    # The overall ceiling grows with the sweep: a fixed 900 s ran out long before the full set (518 shots took
+    # about 2,980 s on the reference PC, 2026-12-23), so a plain `python next/qa/shots.py` could only fail. An
+    # explicit --timeout still wins.
+    pairs = sum(1 for d in dev_names for s in shots if not s.get('devices') or d in s['devices'])
+    ceiling = args.timeout or max(900, 10 * pairs)
     OUT.mkdir(parents=True, exist_ok=True)
-    watchdog(args.timeout)
+    print(f'{pairs} shots on {len(dev_names)} device(s), overall timeout {ceiling} s', flush=True)
+    watchdog(ceiling)
     server = start_server()
     base = f'http://127.0.0.1:{server.server_port}/next/index.html?debug=1' + ('' if args.fps else '&fps=0')
     report = {'base': base, 'results': []}
