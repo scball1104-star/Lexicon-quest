@@ -26,19 +26,41 @@ def free(p):
     return p.js("(() => { const f = LQ_ENGINE.scene; return !!(f && f.name === 'field' && !LQ_ENGINE.transition && !f.inputLocked && !(f.cutscene && f.cutscene.running)); })()")
 
 
-def quiet(p):
-    """Free, and no companion remark waiting to speak. A remark queued while a wheel, chest or scene had the field
-    (field.bark) opens on the next controllable frame, so a field that is free between two frames is not settled yet."""
-    return free(p) and not p.js("(LQ_ENGINE.scene.pendingBarks || []).length")
+FIELD_STATE = "(() => { const f = LQ_ENGINE.scene; const free = !!(f && f.name === 'field' && !LQ_ENGINE.transition && !f.inputLocked && !(f.cutscene && f.cutscene.running)); return !free ? 'busy' : (f.pendingBarks || []).length ? 'pending' : 'quiet'; })()"
+PENDING_FRAMES = 30
+
+
+def field_state(p):
+    """'busy' (not free), 'pending' (free, a companion remark queued) or 'quiet', read in one evaluate.
+
+    A remark queued while a wheel, chest or scene had the field (field.bark) opens on the next controllable frame, so a
+    field that is free between two frames is not settled yet. One that is still queued after PENDING_FRAMES game frames
+    is held back by the game itself (a chaser within 5 tiles re-queues it every frame), and the field counts as settled."""
+    return p.js(FIELD_STATE)
+
+
+def quiet_step(p, state, pending):
+    """One settle-loop step for a free field: (settled, pending frames so far). Waits 2 frames on a queued remark."""
+    if state == 'quiet':
+        return True, 0
+    if pending >= PENDING_FRAMES:
+        return True, pending
+    p.frames(2)
+    return False, pending + 2
 
 
 def settle(p, timeout=30):
     """Press through whatever dialog is up, until the field is free with no remark still to come."""
     import time
-    t0 = time.time()
+    t0, pending = time.time(), 0
     while time.time() - t0 < timeout:
-        if quiet(p):
-            return True
+        state = field_state(p)
+        if state != 'busy':
+            done, pending = quiet_step(p, state, pending)
+            if done:
+                return True
+            continue
+        pending = 0
         name = p.scene()
         if name == 'dialog':
             p.act('confirm')

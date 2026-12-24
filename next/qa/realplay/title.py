@@ -49,7 +49,8 @@ def to_row(p, row):
     """`row` on the title: walk to it, or to New party... first, open the list with a real confirm, and walk there."""
     if row in menu_state(p)['items']:
         return walk(p, row)
-    p.check(walk(p, 'party'), 'the cursor reaches New party...', menu_state(p))
+    if not p.check(walk(p, 'party'), 'the cursor reaches New party...', menu_state(p)):
+        return False
     p.act('confirm')
     p.until(QUICK_OPEN, 'the New party... list opens', 6)
     p.frames(3)
