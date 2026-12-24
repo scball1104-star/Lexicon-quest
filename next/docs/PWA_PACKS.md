@@ -381,6 +381,74 @@ its `import()`. Pages also serves HTTP/2, which neither server does (not measure
   back is still arriving through the worker. Getting the standard server under 8 s needs fewer requests per pack (one bundle
   per pack, a build step the project does not have) or a timing server that caches as Pages does.
 
+## Pack code archives: tried, not kept (2026-12-23, scott/pack-bundle)
+
+Load8 left the standard server at 8.42 s against the 8 s target and named the cause as about 440 module requests on six
+HTTP/1.1 connections. This step tried one archive per pack, built by `tools/pwa/build_pwa.py`, to cut those requests without a
+bundler and without changing how a module is written. It did not beat HEAD by a margin this PC could show, so only these notes
+were committed.
+
+**What was tried.** `build_pwa.py` wrote `assets/packcode/<id>.json` per pack (every `.js` file of the pack, text for text;
+ep4 to ep8 133 to 174 KB gzipped each, about 10% under the same modules gzipped one by one), neither precached nor listed in
+`pack_files.json`. `sw.js` got a generated fetch handler ahead of the hand-written route: for a pack module no cache holds, it
+tried the HTTP cache (`only-if-cached`), then fetched the pack's archive once and answered every module of that pack from it,
+storing each module as it was asked for. No archive, a module the archive lacked, or a `?debug=1` page fell back to the old
+route. The page (`packs.js`, the pack entries) was unchanged, so nothing moved before the tap prompt (+0 bytes); `sw.js` grew
+from 6,143 to 7,119 bytes gzipped. Node tests for written, used and fallback, and a headless check (archives used: no pack
+module reached the server, each chain archive fetched once; archives 404: modules fetched one by one; an archive lacking one
+module: only that module fetched) all passed; `offline_reload.py` and `--first-visit` passed with it.
+
+**Why it cannot reach the cold entry (Fact, measured with the timing traces of `qa/ui/ep8_saves_headless.py`, which now print when the worker took control).** On the cold entry of a fresh profile no worker controls the page at the
+reset (`main.js` registers it 2.5 s after boot; it takes control once its precache is installed, 3 to 9 s into the entry on this
+PC). Every pack's code is requested by the page in the first 0.3 s, before that, so an archive the worker serves cannot replace
+those downloads; the page cannot turn archive text into modules without a worker (Inference, not tested: blob URLs would break relative imports and module
+identity). The archive only reaches a page a worker already controls: the returning player whose packs were never fetched.
+
+**Request counts (Fact).** Server hits for pack modules per run (cold, warm and returning entry together), HEAD to the archive
+build: standard about 1,520 to 760, Pages-like about 1,060 to 585. A returning entry alone: about 510 module requests to none,
+plus six archive requests.
+
+**Timing (Fact, but on a loaded PC).** `qa/ui/ep8_saves_headless.py`'s entry and profile (phone, CPU 4x, 10 Mbps, 40 ms, GPU on;
+the Keeper's Watch with ep4 to ep8; ep8 forced), HEAD 88fd99e against the branch, interleaved in the same session (base and
+branch alternating first), both servers. Another full test gate and other agents held the CPU at 100% the whole afternoon:
+HEAD's cold entry read 10.4 to 50.9 s here against Load8's 7.5 to 9.0 s, so single samples swing by more than any effect.
+Median (range) in s; "paired" is the median of branch minus base within a run, and how many runs the branch was faster.
+
+| server, entry (runs) | HEAD 88fd99e | archives (final version) | paired |
+|---|---|---|---|
+| standard, cold (4) | 12.04 (10.56 to 15.76) | 13.15 (10.55 to 16.71) | +2.24, 1/4 |
+| standard, warm (4) | 5.78 (5.46 to 6.97) | 6.32 (5.82 to 6.56) | +0.36, 2/4 |
+| standard, returning (4) | 7.59 (7.33 to 9.74) | 9.49 (6.48 to 11.48) | +2.00, 1/4 |
+| Pages-like, cold (4) | 8.61 (7.70 to 9.11) | 9.28 (7.23 to 11.10) | +0.67, 1/4 |
+| Pages-like, warm (4) | 8.89 (6.40 to 10.06) | 6.02 (5.33 to 7.73) | -1.97, 4/4 |
+| Pages-like, returning (4) | 7.59 (6.01 to 10.70) | 9.38 (8.57 to 12.80) | +1.62, 1/4 |
+
+The run stopped at four pairs (the browser driver was closed under the load, and the PC was then reserved for the coordinator's
+gate). Two earlier versions measured in the same way disagree with it and with each other: the first (the whole archive stored at
+once, 8 pairs) was faster in 4 to 5 of 8 runs on most rows and slower on the Pages-like warm entry; the second (7 pairs, at
+the heaviest load, HEAD up to 80 s) was faster in 30 of the 39 pairs it recorded. No version was faster across the rows. Not proven either way:
+whether the archive helps the returning entry on a quiet PC (the check that settles it: `python next/qa/pwa/pack_timing.py
+--runs 8` from the archive build on an idle PC; see below).
+
+**Where the archive build is.** Branch `scott/pack-archives-exp`, commit 546becf, not for merge. It holds the `build_pwa.py`
+archive build, the generated `sw.js`, `qa/pwa/pack_timing.py` and the archive tests; the archives themselves are not committed
+(run `build_pwa.py` there to write them).
+
+**Which number players see.**
+- Live GitHub Pages answers `Cache-Control: max-age=600` with an ETag and Last-Modified, and negotiates HTTP/2 (Fact, checked
+  2026-12-23: response headers of `src/data/ep8/index.js`, ALPN `h2`).
+- So a module the page fetches is read from the HTTP cache by its `import()` (the Pages-like server's behaviour), and its
+  requests share one multiplexed connection, not six (Inference, from the headers above; not measured on Pages).
+- The standard server's double download (`no-cache` and no validator on gzipped text) does not happen to players (Inference,
+  from the headers above). Its 8.42 s is a test-server number; Load8's Pages-like 6.17 s is the closer one.
+- HTTP/2 should make the request count matter less than on either local HTTP/1.1 server, so players are likely at or under the
+  Pages-like number (Inference; not measured: no local HTTP/2 server). The check that settles it: time the cold entry against the
+  live site (read only, a fresh profile, the same profile and save) and compare with the Pages-like server in the same session.
+- What still costs the cold entry on any server (Fact, from the traces above and Load8): the chain registers one pack at a time
+  and each pack's art starts only after its register, so each step from ep4 to ep8 costs about 0.7 to 1.3 s whatever the code
+  transport; and on a first visit the worker's precache (348 files) shares the line with the entry. Those, not the module count,
+  are the next places to look.
+
 ## The worldmap pack (2026-11-11, issue #97, WORLD_MAP_PLAN wave 2)
 
 `worldmap` (prefix `worldmap_`, entry `src/data/worldmap/index.js`, asset fragment `assets/worldmap_manifest.json`, no audio
