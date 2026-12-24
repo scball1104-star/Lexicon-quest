@@ -19,9 +19,11 @@ SAVE = """async ([slots]) => {
 }"""
 TITLE_READY = "LQ_DEBUG.scene() === 'title' && !LQ_ENGINE.transition && !!LQ_ENGINE.scene.menu"
 ROW_UP = "LQ_DEBUG.scene() === 'title' && LQ_ENGINE.scene.quickStarts().includes('ep4')"
-# The rows the title takes input on, or null while it drops presses: busy, a fade, the save guard, or two quick starts on
-# the menu with the fold (ui/firstuse/titleQuick.js) still loading (title.js update returns null for every press then).
-TITLE_ROWS = "(() => { const s = LQ_ENGINE.scene; if (LQ_DEBUG.scene() !== 'title' || LQ_ENGINE.transition || !s.menu || s.busy || s.guard) return null; const m = s.mainMenu || s.menu; if (m.items.filter((it) => /^ep\\d$/.test(it.id)).length >= 2 && typeof s.quickStep !== 'function') return null; return m.items.map((it) => it.id).join(','); })()"
+# The rows the title takes input on, or null while it drops presses: busy, a fade, the save guard, the upright-phone card,
+# or two quick starts on the menu with the fold (ui/firstuse/titleQuick.js) still loading (title.js update returns null
+# for every press then). A fold that failed to load (rows left unfolded, no quickStep) stays null on purpose: the page
+# the harness serves could not load one of its own modules, and the walk should fail on that, not press through it.
+TITLE_ROWS = "(() => { const s = LQ_ENGINE.scene; if (LQ_DEBUG.scene() !== 'title' || LQ_ENGINE.transition || !s.menu || s.busy || s.guard || s.rotateShown) return null; const m = s.mainMenu || s.menu; if (m.items.filter((it) => /^ep\\d$/.test(it.id)).length >= 2 && typeof s.quickStep !== 'function') return null; return m.items.map((it) => it.id).join(','); })()"
 QUICK_OPEN = "LQ_DEBUG.scene() === 'title' && !!LQ_ENGINE.scene.mainMenu && !LQ_ENGINE.scene.busy"
 
 
@@ -71,10 +73,17 @@ def walk(p, row):
     return row in st['items'] and st['index'] == st['items'].index(row)
 
 
-def to_row(p, row):
-    """`row` on the title: walk to it, or to New party... first, open the list with a real confirm, and walk there."""
+def to_row(p, row, again=True):
+    """`row` on the title: walk to it, or to New party... first, open the list with a real confirm, and walk there.
+
+    An episode row on the menu can fold into New party... while the walk waits on it (a second quick start arrived):
+    then go round once more, through the list."""
     if row in menu_state(p)['items']:
-        return walk(p, row)
+        if walk(p, row):
+            return True
+        if again and row not in menu_state(p)['items']:
+            return to_row(p, row, False)
+        return False
     if not p.check(walk(p, 'party'), 'the cursor reaches New party...', menu_state(p)):
         return False
     p.act('confirm')
