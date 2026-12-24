@@ -75,6 +75,8 @@ def lane_held(p):
     place(p)
     w0 = p.js(WIND)
     cells, rode, unlocked_at = [], False, None
+    # game time slowed while the key is down (the same frames): on a loaded PC a look from here could miss the whole ride
+    p.page.evaluate('LQ_DEBUG.setSpeed(0.35)')
     up = down(p, 'right')
     try:
         t0 = time.time()
@@ -92,6 +94,7 @@ def lane_held(p):
         p.shot('lane-a-held')
     finally:
         up()
+        p.page.evaluate('(s) => LQ_DEBUG.setSpeed(s)', p.speed)
     p.frames(6)
     w = p.js(WIND)
     L = p.js(LEADER)

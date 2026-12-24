@@ -8,7 +8,10 @@ NEW_GAME = """async () => {
   for (const m of g.party) { m.level = Math.max(m.level, 19); }
   LQ_DEBUG.settings({ autoBattle: false, battleSpeed: 2, textSpeed: 4, battleCursor: 'last' });
 }"""
-MENU_GONE = "(() => { const s = LQ_ENGINE.scene; return s.name !== 'battle' || s.menu.state === 'closed' || s.phase !== 'play'; })()"
+# closed now, or closed at some logic step since the last press (driver GUARD_JS watches every step: the next member's menu can
+# open before a look from here comes round)
+MENU_GONE = ("(() => { const s = LQ_ENGINE.scene, rp = window.__rp; return s.name !== 'battle' || s.menu.state === 'closed' || s.phase !== 'play'"
+             " || (!!rp && rp.menuClosedAt >= rp.pressAt); })()")
 OPS_DONE = "(() => { const s = LQ_ENGINE.scene; return s.name !== 'battle' || s.phase !== 'play' || s.opIndex >= s.ops.length; })()"
 
 

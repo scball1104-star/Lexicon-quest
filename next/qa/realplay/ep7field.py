@@ -90,41 +90,62 @@ WALK = 12   # logic frames a walking step takes (qa/autoplay.py WALK): a held di
 def held_walk(p, d, target, label, up=None, timeout=25):
     """Keep `d` down for exactly the frames that make the steps to `target` (WALK*(n-1)+1, the bot's rule), release, wait 60
     frames. Every cell passed is recorded: the walk must be one straight, unbroken line (no step dropped) and end exactly on
-    `target` (no step added after the release)."""
+    `target` (no step added after the release).
+
+    The page keeps the count and the record (HELD_WATCH): when the held frames are up it stops game time, and the release
+    lands on that frame however late it arrives. Counted from Python, a loaded PC (a gate and a timing agent beside it,
+    2026-12-23) let the key-up land a step late or two steps pass between two looks: the harness, not the game."""
+    p.page.evaluate('(s) => LQ_DEBUG.setSpeed(s)', HOLD_SPEED)
+    try:
+        return _held_walk(p, d, target, label, up, timeout)
+    finally:
+        p.page.evaluate('() => { if (window.__hw) window.__hw.stop = true; }')
+        p.page.evaluate('(s) => LQ_DEBUG.setSpeed(s)', p.speed)
+
+
+HOLD_SPEED = 0.35
+HELD_WATCH = """([want, sx, sy]) => {
+  if (window.__hw) window.__hw.stop = true;
+  const w = window.__hw = { cells: [[sx, sy]], f0: null, done: false, stop: false };
+  const tick = () => {
+    if (w.stop) return;
+    const f = LQ_ENGINE.scene, L = f && f.leader;
+    if (L) {
+      const last = w.cells[w.cells.length - 1];
+      if (L.tx !== last[0] || L.ty !== last[1]) w.cells.push([L.tx, L.ty]);
+      // the count starts on the frame the first step starts (a d-pad finger turns the leader before it walks)
+      if (w.f0 === null && (L.moving || w.cells.length > 1)) w.f0 = LQ_ENGINE.frame;
+      if (!w.done && w.f0 !== null && LQ_ENGINE.frame - w.f0 >= want) { w.done = true; LQ_DEBUG.setSpeed(0); }
+    }
+    requestAnimationFrame(tick);
+  };
+  tick();
+}"""
+
+
+def _held_walk(p, d, target, label, up, timeout):
+    from driver import RELEASED
     L0 = p.js(LEADER)
-    cells = [(L0[0], L0[1])]
     n = abs(target[0] - L0[0]) + abs(target[1] - L0[1])
+    # step k starts WALK*k frames after the first, so WALK*(n-1)+1 held frames are exactly n steps, WALK-1 frames of slack
     want = WALK * (n - 1) + 1
+    p.page.evaluate(HELD_WATCH, [want, L0[0], L0[1]])
     up = up or down(p, d)
     try:
-        # the count starts on the frame the first step starts (a d-pad finger turns the leader before it walks): step k then
-        # starts WALK*k frames later, so WALK*(n-1)+1 held frames are exactly n steps, with WALK-1 frames of slack either way
-        t0 = time.time()
-        while time.time() - t0 < timeout:
-            L = p.js(LEADER)
-            if L[2] or (L[0], L[1]) != cells[-1]:
-                break
-            p.page.wait_for_timeout(2)
-        f0 = p.frame()
-        while time.time() - t0 < timeout and p.frame() - f0 < want:
-            L = p.js(LEADER)
-            if (L[0], L[1]) != cells[-1]:
-                cells.append((L[0], L[1]))
-            p.page.wait_for_timeout(4)
+        p.page.wait_for_function('window.__hw.done', timeout=timeout * 1000, polling=8)
+    except Exception:  # noqa: BLE001
+        p.check(False, f'{label}: the held walk started and ran its frames', p.js('window.__hw'))
     finally:
         up()
-    t0 = time.time()
-    while time.time() - t0 < timeout:
-        L = p.js(LEADER)
-        if (L[0], L[1]) != cells[-1]:
-            cells.append((L[0], L[1]))
-        if not L[2]:
-            break
-        p.page.wait_for_timeout(4)
+    try:
+        p.page.wait_for_function(RELEASED, timeout=5000, polling=8)
+    except Exception:  # noqa: BLE001
+        pass
+    p.page.evaluate('(s) => LQ_DEBUG.setSpeed(s)', HOLD_SPEED)
+    p.until("(() => { const L = LQ_ENGINE.scene.leader; return !L || !L.moving; })()", f'{label}: the last step ends', timeout)
     p.frames(60)
+    cells = [tuple(c) for c in p.js('window.__hw.cells')]
     L = p.js(LEADER)
-    if (L[0], L[1]) != cells[-1]:
-        cells.append((L[0], L[1]))
     dx, dy = {'left': (-1, 0), 'right': (1, 0), 'up': (0, -1), 'down': (0, 1)}[d]
     line = [(L0[0] + dx * k, L0[1] + dy * k) for k in range(n + 1)]
     p.check(cells == line, f'{label}: every cell of the line in order, none dropped, none added', cells)

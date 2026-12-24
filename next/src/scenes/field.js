@@ -320,6 +320,7 @@ export class FieldScene {
   warpTo(mapId, x, y, dir, kind = 'door') {
     if (this.pendingWarp) return this.pendingWarp;
     const e = this.engine;
+    this.warpHeld = e.input.heldDir();
     const same = mapId === this.mapId;
     const k = same && kind === 'door' ? 'same' : kind;
     const L = this.leader;
@@ -815,9 +816,15 @@ export class FieldScene {
     if (canControl && !L.moving && !this.pendingWarp) {
       const running = (input.held('run') || (input.lastDevice === 'keyboard' && input.held('cancel'))) !== !!e.settings.alwaysRun;
       const dur = running ? RUN_FRAMES : WALK_FRAMES;
+      // a direction held through a door never walks into another (fog loops on purpose): press again
+      if (this.warpHeld && (!input.held(this.warpHeld) || input.pressed(this.warpHeld))) this.warpHeld = null;
       const dir = input.heldDir();
+      const back = dir && dir === this.warpHeld && EV.entitiesAt(this, L.tx + DIRS[dir][0], L.ty + DIRS[dir][1])
+        .some((t) => t.present && t.type === 'door' && t.ev.to && t.ev.kind !== 'fog');
+      if (back) L.dir = dir;   // face the door it will not take
       // leaning on the pad against a wall, a person or a chest must not eat the buttons: only a step that starts does
-      if (dir && !this.menuAsked && this.tryLeaderStep(dir, dur)) {
+      if (dir && !this.menuAsked && !back && this.tryLeaderStep(dir, dur)) {
+        this.warpHeld = null;   // only the door right behind the landing is refused: one step on, doors work again
         if (!leaderArrived) for (const a of this.actors) if (a.kind === 'party') a.update();
       } else if (this.menuAsked) { if (!this.inputLocked) { this.menuAsked = false; this.openMenu(); } }
       else if (input.pressed('confirm')) this.interact();
