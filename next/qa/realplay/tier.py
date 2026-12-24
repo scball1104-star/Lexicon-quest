@@ -78,7 +78,7 @@ def to_tier_row(p):
             if st['items'] == a['items'] and st['rects'] == a['rects']:
                 break
         for _ in range(3):
-            if p.scene() != 'title' or p.js(ASK) or p.js("!!LQ_ENGINE.scene.busy"):
+            if p.scene() != 'title' or p.js(ASK) or p.js("!!(LQ_ENGINE.scene || {}).busy"):
                 break   # busy: the second tap is already opening the ask, so a third would land on it
             st = menu_state(p)
             p.tap_rect(st['rects'][st['items'].index('tier')])
