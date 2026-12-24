@@ -26,12 +26,18 @@ def free(p):
     return p.js("(() => { const f = LQ_ENGINE.scene; return !!(f && f.name === 'field' && !LQ_ENGINE.transition && !f.inputLocked && !(f.cutscene && f.cutscene.running)); })()")
 
 
+def quiet(p):
+    """Free, and no companion remark waiting to speak. A remark queued while a wheel, chest or scene had the field
+    (field.bark) opens on the next controllable frame, so a field that is free between two frames is not settled yet."""
+    return free(p) and not p.js("(LQ_ENGINE.scene.pendingBarks || []).length")
+
+
 def settle(p, timeout=30):
-    """Press through whatever dialog is up, until the field is free."""
+    """Press through whatever dialog is up, until the field is free with no remark still to come."""
     import time
     t0 = time.time()
     while time.time() - t0 < timeout:
-        if free(p):
+        if quiet(p):
             return True
         name = p.scene()
         if name == 'dialog':
