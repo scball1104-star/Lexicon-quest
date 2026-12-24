@@ -25,11 +25,15 @@ def menu_state(p):
 
 
 def walk(p, row):
-    """Walk the menu the title shows now to `row` with direction presses (column major in two columns)."""
-    st = menu_state(p)
-    want = st['items'].index(row)
+    """Walk the menu the title shows now to `row` with direction presses (column major in two columns).
+
+    The rows are read again before every press: a pack's title hook (Fine Print, an episode quick start) can insert a
+    row while the walk runs, which moves `row` down one and kept a stale target one row short (resume ep8, fine print)."""
     for _ in range(16):
         st = menu_state(p)
+        if row not in st['items']:
+            return False
+        want = st['items'].index(row)
         i = st['index']
         if i == want:
             return True
@@ -37,7 +41,8 @@ def walk(p, row):
             p.act('right')
         else:
             p.act('down' if want > i else 'up')
-    return menu_state(p)['index'] == want
+    st = menu_state(p)
+    return row in st['items'] and st['index'] == st['items'].index(row)
 
 
 def to_row(p, row):

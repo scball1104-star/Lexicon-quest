@@ -68,11 +68,21 @@ def to_tier_row(p):
     st = menu_state(p)
     p.check(st['items'].index('tier') == st['items'].index('continue') + 1, 'the row sits under Continue', st['items'])
     if p.touch:
-        i = st['items'].index('tier')
-        p.tap_rect(st['rects'][i])
-        p.frames(4)
-        if p.scene() == 'title' and p.js("LQ_ENGINE.scene.menu.item.id") == 'tier' and not p.js(ASK):
-            p.tap_rect(st['rects'][i])
+        # Tap where the row is now: a later pack row (the Episode 4 "New party..." quick start) can still arrive, grow
+        # the window upward and move every row, and a tap at the old place lands on Continue. So wait for two equal
+        # layouts, then read the rect again before each tap (the first tap selects, the second opens the ask).
+        for _ in range(10):
+            a = menu_state(p)
+            p.frames(10)
+            st = menu_state(p)
+            if st['items'] == a['items'] and st['rects'] == a['rects']:
+                break
+        for _ in range(3):
+            if p.scene() != 'title' or p.js(ASK):
+                break
+            st = menu_state(p)
+            p.tap_rect(st['rects'][st['items'].index('tier')])
+            p.frames(4)
     else:
         p.check(walk(p, 'tier'), 'the cursor reaches Fine Print', menu_state(p))
         p.shot('tier-row')
