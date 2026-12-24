@@ -125,7 +125,7 @@ test('the ask: pick a record, read the terms and where the run saves, Back is th
   assert.deepEqual(st.ids, ['back', 'begin'], 'Back first: the default and the cancel answer');
   assert.equal(st.index, 0);
   assert.equal(st.slot, 1, 'slot 0 holds a game, so the run takes the first free record');
-  assert.ok(sc.lines.some((l) => l.text === 'The run saves to record 1.'));
+  assert.ok(sc.lines.some((l) => l.text === 'The run saves to Record 1.'));
   assert.ok(sc.lines.every((l) => !/\u2014/.test(l.text)));
   // Begin
   sc.box = { update: () => 1, items: [], index: 1 };

@@ -12,7 +12,7 @@ export const TIER = {
     'gear, the bag and gold. The story and chests',
     'start over. Foes are stronger and pay more.',
   ],
-  saveTo: 'The run saves to record {slot}.',
+  saveTo: 'The run saves to Record {slot}.',
   saveAuto: 'The run saves to the autosave.',
   begin: 'Begin',
   back: 'Back',
