@@ -1,5 +1,7 @@
 """The title by real input: the tap gate, the Episode 4 row (inside the New party... list once two or more quick starts
 fold into it, #88), ?ep=4, name entry, into the field."""
+import time
+
 from driver import in_bounds
 from menus import free, settle
 
@@ -17,11 +19,29 @@ SAVE = """async ([slots]) => {
 }"""
 TITLE_READY = "LQ_DEBUG.scene() === 'title' && !LQ_ENGINE.transition && !!LQ_ENGINE.scene.menu"
 ROW_UP = "LQ_DEBUG.scene() === 'title' && LQ_ENGINE.scene.quickStarts().includes('ep4')"
+# The rows the title takes input on, or null while it drops presses: busy, a fade, the save guard, or two quick starts on
+# the menu with the fold (ui/firstuse/titleQuick.js) still loading (title.js update returns null for every press then).
+TITLE_ROWS = "(() => { const s = LQ_ENGINE.scene; if (LQ_DEBUG.scene() !== 'title' || LQ_ENGINE.transition || !s.menu || s.busy || s.guard) return null; const m = s.mainMenu || s.menu; if (m.items.filter((it) => /^ep\\d$/.test(it.id)).length >= 2 && typeof s.quickStep !== 'function') return null; return m.items.map((it) => it.id).join(','); })()"
 QUICK_OPEN = "LQ_DEBUG.scene() === 'title' && !!LQ_ENGINE.scene.mainMenu && !LQ_ENGINE.scene.busy"
 
 
 def menu_state(p):
     return p.js("(() => { const s = LQ_ENGINE.scene, m = s.menu; return { items: m.items.map(i => i.id), index: m.index, win: s.win, rows: m.rows, cols: m.columns, rects: m.items.map((_, i) => m.rowRect(i)) }; })()")
+
+
+def title_still(p, timeout=10):
+    """True once the title takes input and its rows have held still for 10 frames.
+
+    A pack's title hook adds an episode row after the title opens; a second quick start then loads the fold, and the
+    title drops every press while that module loads. That ate the Continue confirm in resume ep8 (gate, 12/24)."""
+    t0, last = time.time(), None
+    while time.time() - t0 < timeout:
+        rows = p.js(TITLE_ROWS)
+        if rows and rows == last:
+            return True
+        last = rows
+        p.frames(10)
+    return False
 
 
 def walk(p, row):
@@ -36,7 +56,13 @@ def walk(p, row):
         want = st['items'].index(row)
         i = st['index']
         if i == want:
-            return True
+            # on the row: wait for a title that takes the confirm, then make sure no row moved under the cursor
+            if not title_still(p):
+                return False
+            st = menu_state(p)
+            if row in st['items'] and st['index'] == st['items'].index(row):
+                return True
+            continue
         if st['cols'] > 1 and i // st['rows'] != want // st['rows']:
             p.act('right')
         else:
