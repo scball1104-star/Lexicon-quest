@@ -1,6 +1,6 @@
 """The Episode 4 field by real input: walking, talking, a chest, stairs, a tide wheel low / mid / high, a pontoon, a forged seal."""
 from driver import Stuck
-from menus import free, settle
+from menus import field_state, free, quiet_step, settle
 
 PLACE = """async ([map, x, y, dir, flags]) => {
   LQ_PACKS.forcePack('ep4'); await LQ_PACKS.ensurePack('ep4');
@@ -71,12 +71,17 @@ def walk(p, x, y, label=''):
 
 
 def settle_all(p, timeout=60):
-    """Back to a free field through dialogs and a fight (rewards by the device's own control)."""
+    """Back to a free field through dialogs and a fight (rewards by the device's own control), with no remark still to come."""
     import time
-    t0 = time.time()
+    t0, pending = time.time(), 0
     while time.time() - t0 < timeout:
-        if free(p):
-            return True
+        state = field_state(p)
+        if state != 'busy':
+            done, pending = quiet_step(p, state, pending)
+            if done:
+                return True
+            continue
+        pending = 0
         name = p.scene()
         if name == 'battle':
             d = p.battle()

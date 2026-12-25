@@ -1,5 +1,7 @@
 """The title by real input: the tap gate, the Episode 4 row (inside the New party... list once two or more quick starts
 fold into it, #88), ?ep=4, name entry, into the field."""
+import time
+
 from driver import in_bounds
 from menus import free, settle
 
@@ -17,6 +19,11 @@ SAVE = """async ([slots]) => {
 }"""
 TITLE_READY = "LQ_DEBUG.scene() === 'title' && !LQ_ENGINE.transition && !!LQ_ENGINE.scene.menu"
 ROW_UP = "LQ_DEBUG.scene() === 'title' && LQ_ENGINE.scene.quickStarts().includes('ep4')"
+# The rows the title takes input on, or null while it drops presses: busy, a fade, the save guard, the upright-phone card,
+# or two quick starts on the menu with the fold (ui/firstuse/titleQuick.js) still loading (title.js update returns null
+# for every press then). A fold that failed to load (rows left unfolded, no quickStep) stays null on purpose: the page
+# the harness serves could not load one of its own modules, and the walk should fail on that, not press through it.
+TITLE_ROWS = "(() => { const s = LQ_ENGINE.scene; if (LQ_DEBUG.scene() !== 'title' || LQ_ENGINE.transition || !s.menu || s.busy || s.guard || s.rotateShown) return null; const m = s.mainMenu || s.menu; if (m.items.filter((it) => /^ep\\d$/.test(it.id)).length >= 2 && typeof s.quickStep !== 'function') return null; return m.items.map((it) => it.id).join(','); })()"
 QUICK_OPEN = "LQ_DEBUG.scene() === 'title' && !!LQ_ENGINE.scene.mainMenu && !LQ_ENGINE.scene.busy"
 
 
@@ -24,27 +31,61 @@ def menu_state(p):
     return p.js("(() => { const s = LQ_ENGINE.scene, m = s.menu; return { items: m.items.map(i => i.id), index: m.index, win: s.win, rows: m.rows, cols: m.columns, rects: m.items.map((_, i) => m.rowRect(i)) }; })()")
 
 
+def title_still(p, timeout=10):
+    """True once the title takes input and its rows have held still for 10 frames.
+
+    A pack's title hook adds an episode row after the title opens; a second quick start then loads the fold, and the
+    title drops every press while that module loads. That ate the Continue confirm in resume ep8 (gate, 12/24)."""
+    t0, last = time.time(), None
+    while time.time() - t0 < timeout:
+        rows = p.js(TITLE_ROWS)
+        if rows and rows == last:
+            return True
+        last = rows
+        p.frames(10)
+    return False
+
+
 def walk(p, row):
-    """Walk the menu the title shows now to `row` with direction presses (column major in two columns)."""
-    st = menu_state(p)
-    want = st['items'].index(row)
+    """Walk the menu the title shows now to `row` with direction presses (column major in two columns).
+
+    The rows are read again before every press: a pack's title hook (Fine Print, an episode quick start) can insert a
+    row while the walk runs, which moves `row` down one and kept a stale target one row short (resume ep8, fine print)."""
     for _ in range(16):
         st = menu_state(p)
+        if row not in st['items']:
+            return False
+        want = st['items'].index(row)
         i = st['index']
         if i == want:
-            return True
+            # on the row: wait for a title that takes the confirm, then make sure no row moved under the cursor
+            if not title_still(p):
+                return False
+            st = menu_state(p)
+            if row in st['items'] and st['index'] == st['items'].index(row):
+                return True
+            continue
         if st['cols'] > 1 and i // st['rows'] != want // st['rows']:
             p.act('right')
         else:
             p.act('down' if want > i else 'up')
-    return menu_state(p)['index'] == want
+    st = menu_state(p)
+    return row in st['items'] and st['index'] == st['items'].index(row)
 
 
-def to_row(p, row):
-    """`row` on the title: walk to it, or to New party... first, open the list with a real confirm, and walk there."""
+def to_row(p, row, again=True):
+    """`row` on the title: walk to it, or to New party... first, open the list with a real confirm, and walk there.
+
+    An episode row on the menu can fold into New party... while the walk waits on it (a second quick start arrived):
+    then go round once more, through the list."""
     if row in menu_state(p)['items']:
-        return walk(p, row)
-    p.check(walk(p, 'party'), 'the cursor reaches New party...', menu_state(p))
+        if walk(p, row):
+            return True
+        if again and row not in menu_state(p)['items']:
+            return to_row(p, row, False)
+        return False
+    if not p.check(walk(p, 'party'), 'the cursor reaches New party...', menu_state(p)):
+        return False
     p.act('confirm')
     p.until(QUICK_OPEN, 'the New party... list opens', 6)
     p.frames(3)
